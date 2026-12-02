@@ -209,7 +209,10 @@ jobs:
             KS_ALIAS="key"
           fi
 
-          OUT="Telegram-Vault-v${VERSION}.apk"
+          SUFFIX=""
+          if [ "$USE_VAULT" != "false" ]; then SUFFIX="${SUFFIX}-vault"; fi
+          if [ "$USE_OWN_API" != "false" ]; then SUFFIX="${SUFFIX}-api"; fi
+          OUT="Telegram-v${VERSION}${SUFFIX:--nopatch}.apk"
           echo "OUT_APK=$OUT" >> "$GITHUB_ENV"
 
           ARGS=(patch -p tools/patches-vault.mpp
@@ -270,6 +273,11 @@ jobs:
           "$BT/zipalign" -c $ALIGN 4 "$OUT_APK" && echo "zip alignment: OK"
           "$BT/apksigner" verify --verbose --print-certs "$OUT_APK" | head -n 8
           "$BT/aapt" dump badging "$OUT_APK" | grep -E "^package:|^sdkVersion|^targetSdkVersion|^native-code" || true
+          echo "== Dex structure check (dexdump parses every dex file)"
+          mkdir -p dexcheck && rm -f dexcheck/*.dex && unzip -q -o "$OUT_APK" 'classes*.dex' -d dexcheck
+          for d in dexcheck/classes*.dex; do
+            if "$BT/dexdump" -f "$d" > /dev/null 2> dexcheck/err.txt; then echo "$(basename "$d"): OK ($(stat -c%s "$d") bytes)"; else echo "::warning::$(basename "$d"): dexdump FAILED"; head -n 5 dexcheck/err.txt; fi
+          done
           echo "== Vault activity in the patched manifest:"
           "$BT/aapt" dump xmltree "$OUT_APK" AndroidManifest.xml | grep -n "VaultActivity" || echo "::warning::VaultActivity not found in the manifest"
           ls -lh "$OUT_APK"
