@@ -11,6 +11,16 @@ on:
         required: true
         default: true
         type: boolean
+      use_own_api:
+        description: 'Apply the own api_id/api_hash patch (uncheck only to test which patch breaks install)'
+        required: true
+        default: true
+        type: boolean
+      use_vault:
+        description: 'Apply the Vault patch (uncheck only to test which patch breaks install)'
+        required: true
+        default: true
+        type: boolean
       patches_ref:
         description: 'Tag of MorpheApp/morphe-patches to build on (the overlay was written for v2.1.0)'
         required: false
@@ -179,13 +189,15 @@ jobs:
           VERSION: ${{ steps.apk.outputs.version }}
           ENABLE: ${{ inputs.enable_patches }}
           EXCLUDE: ${{ inputs.exclude_patches }}
+          USE_OWN_API: ${{ inputs.use_own_api }}
+          USE_VAULT: ${{ inputs.use_vault }}
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEYSTORE_ALIAS: ${{ secrets.KEYSTORE_ALIAS }}
           TG_API_ID: ${{ secrets.TG_API_ID }}
           TG_API_HASH: ${{ secrets.TG_API_HASH }}
         run: |
-          if [ -z "$TG_API_ID" ] || [ -z "$TG_API_HASH" ]; then
+          if [ "$USE_OWN_API" != "false" ] && { [ -z "$TG_API_ID" ] || [ -z "$TG_API_HASH" ]; }; then
             echo "::error::Add the repository secrets TG_API_ID and TG_API_HASH (from https://my.telegram.org -> API development tools). Without them, login on a re-signed Telegram loops."
             exit 1
           fi
@@ -201,13 +213,15 @@ jobs:
           echo "OUT_APK=$OUT" >> "$GITHUB_ENV"
 
           ARGS=(patch -p tools/patches-vault.mpp
-                -e "Telegram vault"
-                -e "Telegram own API credentials"
                 -o "$OUT" -r result.json
                 --keystore .ci-keystore/release.keystore
                 --keystore-password "$KS_PASS"
                 --keystore-entry-alias "$KS_ALIAS"
                 --keystore-entry-password "$KS_PASS")
+
+          if [ "$USE_VAULT" != "false" ]; then ARGS+=(-e "Telegram vault"); fi
+          if [ "$USE_OWN_API" != "false" ]; then ARGS+=(-e "Telegram own API credentials"); fi
+          echo "Patches on: vault=$USE_VAULT own_api=$USE_OWN_API"
 
           add_list() {  # add_list FLAG "a, b, c"
             local flag="$1" raw="$2" item
