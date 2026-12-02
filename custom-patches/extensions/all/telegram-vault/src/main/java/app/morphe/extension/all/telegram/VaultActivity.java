@@ -123,16 +123,21 @@ public class VaultActivity extends Activity {
 
     private void showMain() {
         section("Accounts");
+        java.util.List<String> names = VaultStore.knownNames(this);
+        Set<String> hiddenNames = VaultStore.hiddenNames(this);
         java.util.List<Integer> known = VaultStore.known(this);
         Set<Integer> hidden = VaultStore.hidden(this);
-        if (known.isEmpty()) {
-            body("No accounts seen yet. Open Telegram once and wait a moment, then come back here.");
+        if (names.isEmpty() && known.isEmpty()) {
+            body("No accounts seen yet. Open Telegram, long-press the Profile tab at the bottom so the account list appears, then come back here.");
         } else {
-            body("Hide an account, then open Telegram's side menu to see which one disappeared. Don't hide the account you are using right now. Notifications of a hidden account still appear.");
+            body("Hide an account, then long-press Telegram's Profile tab to check that it disappeared from the list. Don't hide the account you are using right now. Notifications of a hidden account still appear.");
+            for (String n : names) {
+                addNamedRow(n, hiddenNames.contains(n));
+            }
             for (int id : known) {
                 addAccountRow(id, hidden.contains(id));
             }
-            if (!hidden.isEmpty()) {
+            if (!hidden.isEmpty() || !hiddenNames.isEmpty()) {
                 if (HiddenAccounts.isRevealActive()) {
                     root.addView(button("Hide them again now", v -> {
                         HiddenAccounts.hideAgain();
@@ -203,6 +208,46 @@ public class VaultActivity extends Activity {
 
         card.addView(button(isHidden ? "Unhide" : "Hide", v -> toggleHidden(account, isHidden)));
         root.addView(card, lp);
+    }
+
+    private void addNamedRow(final String name, final boolean isHidden) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackgroundColor(CARD);
+        card.setPadding(dp(14), dp(12), dp(14), dp(12));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, dp(8), 0, dp(4));
+
+        TextView title = new TextView(this);
+        title.setText(name);
+        title.setTextColor(TEXT);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        card.addView(title);
+
+        TextView state = new TextView(this);
+        state.setText(isHidden ? "Hidden" : "Visible in the account list");
+        state.setTextColor(MUTED);
+        state.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        card.addView(state);
+
+        card.addView(button(isHidden ? "Unhide" : "Hide", v -> toggleHiddenName(name, isHidden)));
+        root.addView(card, lp);
+    }
+
+    private void toggleHiddenName(String name, boolean currentlyHidden) {
+        if (!currentlyHidden) {
+            int visible = 0;
+            Set<String> hidden = VaultStore.hiddenNames(this);
+            for (String n : VaultStore.knownNames(this)) {
+                if (!hidden.contains(n)) visible++;
+            }
+            if (visible <= 1) {
+                toast("Keep at least one visible account");
+                return;
+            }
+        }
+        VaultStore.setNameHidden(this, name, !currentlyHidden);
+        render();
     }
 
     // ---------------------------------------------------------------- actions

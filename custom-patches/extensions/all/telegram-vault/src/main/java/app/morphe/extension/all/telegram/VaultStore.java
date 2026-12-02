@@ -150,6 +150,60 @@ final class VaultStore {
         }
     }
 
+    // ------------------------------------------------------------------ accounts by name (account pop-up, Telegram 13.4+)
+
+    private static final String KEY_NAMES = "known_names";
+    private static final String KEY_HIDDEN_NAMES = "hidden_names";
+
+    private static java.util.List<String> splitNames(String raw) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        for (String part : raw.split("\n")) {
+            part = part.trim();
+            if (!part.isEmpty() && !out.contains(part)) out.add(part);
+        }
+        return out;
+    }
+
+    private static String joinNames(java.util.Collection<String> names) {
+        StringBuilder sb = new StringBuilder();
+        for (String n : names) {
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(n);
+        }
+        return sb.toString();
+    }
+
+    private static String cleanName(String name) {
+        return name.replace('\n', ' ').trim();
+    }
+
+    /** Account names the Vault has seen in Telegram's account pop-up (long-press on the Profile tab). */
+    static java.util.List<String> knownNames(Context context) {
+        return splitNames(prefs(context).getString(KEY_NAMES, ""));
+    }
+
+    static void addKnownName(Context context, String name) {
+        name = cleanName(name);
+        if (name.isEmpty()) return;
+        java.util.List<String> names = knownNames(context);
+        if (!names.contains(name)) {
+            names.add(name);
+            prefs(context).edit().putString(KEY_NAMES, joinNames(names)).commit();
+        }
+    }
+
+    static Set<String> hiddenNames(Context context) {
+        return new HashSet<>(splitNames(prefs(context).getString(KEY_HIDDEN_NAMES, "")));
+    }
+
+    static void setNameHidden(Context context, String name, boolean hide) {
+        name = cleanName(name);
+        java.util.List<String> names = splitNames(prefs(context).getString(KEY_HIDDEN_NAMES, ""));
+        if (hide && !names.contains(name)) names.add(name);
+        if (!hide) names.remove(name);
+        prefs(context).edit().putString(KEY_HIDDEN_NAMES, joinNames(names)).commit();
+    }
+
     // ------------------------------------------------------------------ app lock settings
 
     static boolean isLockEnabled(Context context) {

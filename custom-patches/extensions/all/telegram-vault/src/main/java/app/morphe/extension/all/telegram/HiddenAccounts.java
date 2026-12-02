@@ -3,12 +3,15 @@ package app.morphe.extension.all.telegram;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.view.WindowManager;
+import android.widget.TextView;
 
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
@@ -59,6 +62,9 @@ public final class HiddenAccounts {
     /** Injection point: end of LaunchActivity.onResume(). */
     public static void onResume(Activity activity) {
         try {
+            resumed = true;
+            activityRef = new WeakReference<>(activity);
+            startPopupWatcher();
             applyScreenSecurity(activity);
             attachWatcher(activity);
             lockIfNeeded(activity);
@@ -70,6 +76,7 @@ public final class HiddenAccounts {
     /** Injection point: end of LaunchActivity.onPause(). */
     public static void onPause(Activity activity) {
         try {
+            resumed = false;
             pausedAt = SystemClock.elapsedRealtime();
         } catch (Throwable t) {
             Log.w(TAG, "onPause failed", t);
@@ -308,6 +315,116 @@ public final class HiddenAccounts {
 
     static boolean isRevealActive() {
         return System.currentTimeMillis() < revealUntil;
+    }
+
+    // =====================================================================================================
+    // Hidden accounts in Telegram's account pop-up (long-press on the Profile tab, Telegram 13.4 and newer)
+    // =====================================================================================================
+
+    private static final Handler handler = new Handler(Looper.getMainLooper());
+    private static boolean pollStarted;
+    private static volatile boolean resumed;
+    private static WeakReference<Activity> activityRef = new WeakReference<>(null);
+
+    private static void startPopupWatcher() {
+        if (pollStarted) return;
+        pollStarted = true;
+        handler.post(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    if (resumed) scanPopups();
+                } catch (Throwable t) {
+                    Log.w(TAG, "popup scan failed", t);
+                }
+                handler.postDelayed(this, 250);
+            }
+        });
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<View> globalRoots() {
+        try {
+            Class<?> c = Class.forName("android.view.inspector.WindowInspector");
+            return (List<View>) c.getMethod("getGlobalWindowViews").invoke(null);
+        } catch (Throwable t) {
+            return new ArrayList<>();
+        }
+    }
+
+    private static void scanPopups() {
+        Activity activity = activityRef.get();
+        if (activity == null) return;
+        View own = activity.getWindow().getDecorView();
+        for (View root : globalRoots()) {
+            if (root == own || !(root instanceof ViewGroup) || !root.isAttachedToWindow()) continue;
+            processPopup(activity, (ViewGroup) root);
+        }
+    }
+
+    private static void collectTexts(View v, List<TextView> out, int depth) {
+        if (depth > 14) return;
+        if (v instanceof TextView) {
+            out.add((TextView) v);
+            return;
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) collectTexts(g.getChildAt(i), out, depth + 1);
+        }
+    }
+
+    private static View parentView(View v) {
+        return v.getParent() instanceof View ? (View) v.getParent() : null;
+    }
+
+    /** The account pop-up is the window that has an "Add Account" row; the other rows are the accounts. */
+    private static void processPopup(Activity activity, ViewGroup root) {
+        List<TextView> texts = new ArrayList<>();
+        collectTexts(root, texts, 0);
+        if (texts.size() < 2 || texts.size() > 20) return;
+        TextView add = null;
+        for (TextView t : texts) {
+            CharSequence cs = t.getText();
+            if (cs != null && cs.toString().trim().toLowerCase(java.util.Locale.ROOT).contains("add account")) {
+                add = t;
+                break;
+            }
+        }
+        if (add == null) return;
+
+        java.util.HashSet<View> addPath = new java.util.HashSet<>();
+        for (View v = add; v != null; v = parentView(v)) addPath.add(v);
+
+        Set<String> hidden = VaultStore.hiddenNames(activity);
+        boolean reveal = isRevealActive();
+        java.util.HashSet<View> doneRows = new java.util.HashSet<>();
+
+        for (TextView t : texts) {
+            if (t == add || t.getText() == null) continue;
+            String name = t.getText().toString().trim();
+            if (name.isEmpty()) continue;
+
+            View row = t;
+            View lca = null;
+            while (row != null) {
+                View p = parentView(row);
+                if (p == null) break;
+                if (addPath.contains(p)) {
+                    lca = p;
+                    break;
+                }
+                row = p;
+            }
+            if (lca == null || row == null || !doneRows.add(row)) continue;
+            View addRow = add;
+            while (addRow != null && parentView(addRow) != lca) addRow = parentView(addRow);
+            if (row == addRow) continue;
+
+            VaultStore.addKnownName(activity, name);
+            int wanted = (hidden.contains(name) && !reveal) ? View.GONE : View.VISIBLE;
+            if (row.getVisibility() != wanted) row.setVisibility(wanted);
+        }
     }
 
     // =====================================================================================================
