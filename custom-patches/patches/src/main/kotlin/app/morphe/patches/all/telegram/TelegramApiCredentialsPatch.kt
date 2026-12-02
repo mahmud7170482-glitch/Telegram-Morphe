@@ -57,18 +57,29 @@ val telegramApiCredentialsPatch = patch(
         val hashRegister = (instructions[hashIndex] as OneRegisterInstruction).registerA
         method.replaceInstruction(hashIndex, "const-string v$hashRegister, \"${apiHash.lowercase()}\"")
 
-        // 2) the id: a "const 4" that is stored straight into a static int field of the same class
+        // 2) the id: a "const 4" that is stored into a static int field soon after (any distance up to 8)
         val idIndex = instructions.withIndex().firstOrNull { (i, ins) ->
-            (ins.opcode == Opcode.CONST_4 || ins.opcode == Opcode.CONST_16) &&
+            (ins.opcode == Opcode.CONST_4 || ins.opcode == Opcode.CONST_16 || ins.opcode == Opcode.CONST) &&
                 (ins as NarrowLiteralInstruction).narrowLiteral == OFFICIAL_API_ID &&
-                instructions.drop(i + 1).take(3).any { next ->
+                instructions.drop(i + 1).take(8).any { next ->
                     next.opcode == Opcode.SPUT &&
                         (next as OneRegisterInstruction).registerA == (ins as OneRegisterInstruction).registerA
                 }
         }?.index
+        if (idIndex == null) {
+            println("---- DUMP of ${method.definingClass}.${method.name} (api_id not found) ----")
+            instructions.forEachIndexed { i, ins ->
+                val reg = (ins as? OneRegisterInstruction)?.let { " v${it.registerA}" } ?: ""
+                val lit = (ins as? NarrowLiteralInstruction)?.let { " lit=${it.narrowLiteral}" } ?: ""
+                val ref = (ins as? ReferenceInstruction)?.reference?.let { r ->
+                    " ref=" + (if (r is StringReference) "\"${r.string.take(6)}...\"" else r.toString())
+                } ?: ""
+                println("  $i ${ins.opcode}$reg$lit$ref")
+            }
+            println("---- END DUMP ----")
+        }
         check(idIndex != null) {
-            "The official api_id (4) was not found next to the hash in ${method.definingClass}. " +
-                "Telegram changed its layout; send the log so the patch can be adapted."
+            "The official api_id (4) was not found in ${method.definingClass}. See the DUMP above in the log."
         }
         val idRegister = (instructions[idIndex] as OneRegisterInstruction).registerA
         method.replaceInstruction(idIndex, "const v$idRegister, $apiId")
