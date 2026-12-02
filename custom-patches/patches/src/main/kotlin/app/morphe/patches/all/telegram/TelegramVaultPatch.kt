@@ -63,10 +63,15 @@ val telegramVaultPatch = patch(
         // 2) The Vault screen (own launcher icon) and the lock screen.
         resourceXml("AndroidManifest.xml").use { manifest ->
             val application = manifest.elements("application").first()
+            // Some launchers do not list an icon that points into Android's own resources, so borrow Telegram's own
+            // launcher icon for the Vault entry; fall back to the system lock icon only if it cannot be read.
+            val appIcon = application.attribute("android:icon").orEmpty()
+            val vaultIcon = if (appIcon.startsWith("@") && !appIcon.contains(':')) appIcon
+                else "@android:drawable/ic_lock_lock"
             application.appendChild("activity") {
                 setAttribute("android:name", VAULT_ACTIVITY)
                 setAttribute("android:label", "Vault")
-                setAttribute("android:icon", "@android:drawable/ic_lock_lock")
+                setAttribute("android:icon", vaultIcon)
                 setAttribute("android:exported", "true")
                 setAttribute("android:theme", "@android:style/Theme.DeviceDefault.NoActionBar")
                 setAttribute("android:excludeFromRecents", "true")
