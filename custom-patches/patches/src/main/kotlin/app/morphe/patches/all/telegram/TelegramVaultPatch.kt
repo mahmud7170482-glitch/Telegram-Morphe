@@ -14,7 +14,6 @@ import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.patch.resourceXml
-import com.android.tools.smali.dexlib2.Opcode
 
 private const val EXTENSION_CLASS = "Lapp/morphe/extension/all/telegram/HiddenAccounts;"
 private const val VAULT_ACTIVITY = "app.morphe.extension.all.telegram.VaultActivity"
@@ -34,23 +33,16 @@ private object LaunchActivityOnPauseFingerprint : Fingerprint(
     parameters = listOf()
 )
 
-/** Calls the extension right before every `return-void` of the method found by [fingerprint]. */
-private fun hookEveryReturn(fingerprint: Fingerprint, extensionMethod: String) {
-    val method = fingerprint.method
-    val returns = method.implementation!!.instructions
-        .withIndex()
-        .filter { it.value.opcode == Opcode.RETURN_VOID }
-        .map { it.index }
-
-    check(returns.isNotEmpty()) { "$extensionMethod: the hooked method has no return-void" }
-
-    // Insert from the last return to the first so the earlier indices stay valid.
-    returns.asReversed().forEach { index ->
-        method.addInstruction(
-            index,
-            "invoke-static/range { p0 .. p0 }, $EXTENSION_CLASS->$extensionMethod(Landroid/app/Activity;)V"
-        )
-    }
+/**
+ * Calls the extension at the very START of the method found by [fingerprint]. At the start p0 is always `this`
+ * (the activity); near a return R8 may already have reused that register for something else, which makes the
+ * class fail verification and the app crash on launch.
+ */
+private fun hookStart(fingerprint: Fingerprint, extensionMethod: String) {
+    fingerprint.method.addInstruction(
+        0,
+        "invoke-static/range { p0 .. p0 }, $EXTENSION_CLASS->$extensionMethod(Landroid/app/Activity;)V"
+    )
 }
 
 @Suppress("unused")
@@ -65,8 +57,8 @@ val telegramVaultPatch = patch(
 
     execute {
         // 1) Hooks on the two lifecycle methods that keep their names.
-        hookEveryReturn(LaunchActivityOnResumeFingerprint, "onResume")
-        hookEveryReturn(LaunchActivityOnPauseFingerprint, "onPause")
+        hookStart(LaunchActivityOnResumeFingerprint, "onResume")
+        hookStart(LaunchActivityOnPauseFingerprint, "onPause")
 
         // 2) The Vault screen (own launcher icon) and the lock screen.
         resourceXml("AndroidManifest.xml").use { manifest ->
