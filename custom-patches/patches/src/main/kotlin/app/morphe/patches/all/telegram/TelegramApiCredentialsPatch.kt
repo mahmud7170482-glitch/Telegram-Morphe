@@ -14,11 +14,14 @@ package app.morphe.patches.all.telegram
 
 import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
+import app.morphe.patcher.patch.classDefForEach
+import app.morphe.patcher.patch.mutableClassDefBy
 import app.morphe.patcher.patch.patch
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.instruction.NarrowLiteralInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
+import com.android.tools.smali.dexlib2.iface.reference.FieldReference
 import com.android.tools.smali.dexlib2.iface.reference.StringReference
 
 private const val OFFICIAL_API_HASH = "014b35b6184100b085b0d0572f9b5103"
@@ -57,32 +60,50 @@ val telegramApiCredentialsPatch = patch(
         val hashRegister = (instructions[hashIndex] as OneRegisterInstruction).registerA
         method.replaceInstruction(hashIndex, "const-string v$hashRegister, \"${apiHash.lowercase()}\"")
 
-        // 2) the id: a "const 4" that is stored into a static int field soon after (any distance up to 8)
-        val idIndex = instructions.withIndex().firstOrNull { (i, ins) ->
-            (ins.opcode == Opcode.CONST_4 || ins.opcode == Opcode.CONST_16 || ins.opcode == Opcode.CONST) &&
+        // 2) the id. R8 shrank it to a *byte* field (const 4 -> sput-byte), which cannot hold a bigger id, so the
+        //    field is left alone and every read of it (sget-byte) is replaced with a plain "const <your id>".
+        val storeIndex = instructions.withIndex().firstOrNull { (i, ins) ->
+            (ins.opcode == Opcode.CONST_4 || ins.opcode == Opcode.CONST_16) &&
                 (ins as NarrowLiteralInstruction).narrowLiteral == OFFICIAL_API_ID &&
-                instructions.drop(i + 1).take(8).any { next ->
-                    next.opcode == Opcode.SPUT &&
+                instructions.drop(i + 1).take(3).any { next ->
+                    next.opcode == Opcode.SPUT_BYTE &&
                         (next as OneRegisterInstruction).registerA == (ins as OneRegisterInstruction).registerA
                 }
         }?.index
-        if (idIndex == null) {
-            println("---- DUMP of ${method.definingClass}.${method.name} (api_id not found) ----")
-            instructions.forEachIndexed { i, ins ->
-                val reg = (ins as? OneRegisterInstruction)?.let { " v${it.registerA}" } ?: ""
-                val lit = (ins as? NarrowLiteralInstruction)?.let { " lit=${it.narrowLiteral}" } ?: ""
-                val ref = (ins as? ReferenceInstruction)?.reference?.let { r ->
-                    " ref=" + (if (r is StringReference) "\"${r.string.take(6)}...\"" else r.toString())
-                } ?: ""
-                println("  $i ${ins.opcode}$reg$lit$ref")
+        check(storeIndex != null) { "The official api_id (4) store was not found in ${method.definingClass}." }
+        val storeReg = (instructions[storeIndex] as OneRegisterInstruction).registerA
+        val fieldRef = instructions.drop(storeIndex + 1).take(3).first {
+            it.opcode == Opcode.SPUT_BYTE && (it as OneRegisterInstruction).registerA == storeReg
+        }.let { (it as ReferenceInstruction).reference as FieldReference }
+        val fieldText = fieldRef.toString()
+
+        // find the readers in every class (read-only pass first, edit afterwards)
+        data class Reader(val classType: String, val name: String, val params: List<String>, val ret: String)
+        val readers = mutableListOf<Reader>()
+        classDefForEach { classDef ->
+            classDef.methods.forEach { m ->
+                val hit = m.implementation?.instructions?.any { ins ->
+                    ins.opcode == Opcode.SGET_BYTE && (ins as ReferenceInstruction).reference.toString() == fieldText
+                } == true
+                if (hit) readers.add(Reader(classDef.type, m.name, m.parameterTypes.map { it.toString() }, m.returnType))
             }
-            println("---- END DUMP ----")
         }
-        check(idIndex != null) {
-            "The official api_id (4) was not found in ${method.definingClass}. See the DUMP above in the log."
+        check(readers.isNotEmpty()) { "Nothing reads the api_id field $fieldText." }
+
+        var replaced = 0
+        readers.forEach { r ->
+            val mutableMethod = mutableClassDefBy(r.classType).methods.first {
+                it.name == r.name && it.returnType == r.ret && it.parameterTypes.map { p -> p.toString() } == r.params
+            }
+            val list = mutableMethod.implementation!!.instructions.toList()
+            list.forEachIndexed { index, ins ->
+                if (ins.opcode == Opcode.SGET_BYTE && (ins as ReferenceInstruction).reference.toString() == fieldText) {
+                    val reg = (ins as OneRegisterInstruction).registerA
+                    mutableMethod.replaceInstruction(index, "const v$reg, $apiId")
+                    replaced++
+                }
+            }
         }
-        val idRegister = (instructions[idIndex] as OneRegisterInstruction).registerA
-        method.replaceInstruction(idIndex, "const v$idRegister, $apiId")
-        println("Telegram own API credentials: replaced in ${method.definingClass} (id and hash).")
+        println("Telegram own API credentials: hash replaced in ${method.definingClass}; id replaced at $replaced read(s) in ${readers.size} method(s).")
     }
 }
