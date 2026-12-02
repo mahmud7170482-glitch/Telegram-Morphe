@@ -138,6 +138,8 @@ jobs:
           echo "== Is the patch registered?"
           java -jar tools/morphe-cli.jar list-patches --patches tools/patches-vault.mpp 2>&1 | tee patch-list-all.txt | grep -i "Telegram vault" \
             || { echo "::error::The 'Telegram vault' patch is not in the built bundle."; exit 1; }
+          grep -i "Telegram own API credentials" patch-list-all.txt >/dev/null \
+            || { echo "::error::The 'Telegram own API credentials' patch is not in the built bundle."; exit 1; }
 
       # ------------------------------------------------------------------
       # Get Telegram
@@ -180,7 +182,13 @@ jobs:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEYSTORE_ALIAS: ${{ secrets.KEYSTORE_ALIAS }}
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
         run: |
+          if [ -z "$TG_API_ID" ] || [ -z "$TG_API_HASH" ]; then
+            echo "::error::Add the repository secrets TG_API_ID and TG_API_HASH (from https://my.telegram.org -> API development tools). Without them, login on a re-signed Telegram loops."
+            exit 1
+          fi
           if [ -n "$KEYSTORE_BASE64" ]; then
             KS_PASS="${KEYSTORE_PASSWORD:-android}"
             KS_ALIAS="${KEYSTORE_ALIAS:-key}"
@@ -194,6 +202,7 @@ jobs:
 
           ARGS=(patch -p tools/patches-vault.mpp
                 -e "Telegram vault"
+                -e "Telegram own API credentials"
                 -o "$OUT" -r result.json
                 --keystore .ci-keystore/release.keystore
                 --keystore-password "$KS_PASS"
